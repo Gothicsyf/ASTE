@@ -1,0 +1,31 @@
+experiment: deap_within
+data:
+  pt_file: /path/to/preprocessed_deap.pt
+  task: arousal
+protocol:
+  outer_folds: 5
+  inner_folds: 5
+  split_seed: 3407
+  subjects: null
+training:
+  seed: 3407
+  epochs: 200
+  patience: 60
+  batch_size: 512
+  lr: 0.001
+  weight_decay: 0.0001
+  noise_level: 0.5
+model:
+  num_classes: 2
+  ms_depth: 6
+  freq_ch: 5
+  time_in_ch: 32
+  time_len: 128
+  dropout: 0.75
+  num_frames: 3
+  film_hid: 64
+runtime:
+  device: auto
+  num_workers: 8
+output:
+  root: outputs/deap_within_arousal

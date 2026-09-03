@@ -1,0 +1,40 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the associated paper."
+title: "ASTE: Adaptive Spectral Topology Encoding for EEG Emotion Recognition"
+type: software
+version: 1.0.0
+date-released: 2026-09-03
+license: MIT
+authors:
+  - family-names: Huang
+    given-names: Jianwei
+  - family-names: Liu
+    given-names: Xiang
+  - family-names: Han
+    given-names: Can
+  - family-names: Sun
+    given-names: Yifeng
+  - family-names: Xu
+    given-names: Hailun
+  - family-names: Gao
+    given-names: Chenglong
+  - family-names: Zhou
+    given-names: Zhiyong
+preferred-citation:
+  type: article
+  title: "Adaptive spectral topology encoding with temporal dynamics for EEG emotion recognition"
+  authors:
+    - family-names: Huang
+      given-names: Jianwei
+    - family-names: Liu
+      given-names: Xiang
+    - family-names: Han
+      given-names: Can
+    - family-names: Sun
+      given-names: Yifeng
+    - family-names: Xu
+      given-names: Hailun
+    - family-names: Gao
+      given-names: Chenglong
+    - family-names: Zhou
+      given-names: Zhiyong

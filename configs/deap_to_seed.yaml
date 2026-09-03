@@ -1,0 +1,28 @@
+experiment: transfer_bsat
+data:
+  direction: D2S
+  deap_pt: /path/to/preprocessed_deap.pt
+  seed_pt: /path/to/preprocessed_seed.pt
+  ratings_csv: /path/to/deap_ratings.csv
+protocol:
+  source_train_subjects: ["01", "02", "03", "04", "05", "06", "08", "09", "10", "11", "12", "13", "14", "16", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "32"]
+  source_val_subjects: ["07", "15", "17", "18", "19", "31"]
+training:
+  seed: 3407
+  epochs: 50
+  batch_size: 512
+  lr: 0.001
+  weight_decay: 0.0001
+model:
+  init_checkpoint: scratch
+  ms_depth: 4
+  dropout: 0.5
+  target_time_len: 128
+bsat:
+  lambda_freq: 1.0
+  sensitivity_grid: []
+runtime:
+  device: auto
+  num_workers: 0
+output:
+  root: outputs/deap_to_seed

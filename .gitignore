@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+._*
+.venv/
+venv/
+.env
+.idea/
+.vscode/
+
+# Datasets and model artifacts
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.npy
+*.mat
+*.tgz
+*.zip
+
+# Generated runs
+outputs/
+runs/
+logs/
+checkpoints/

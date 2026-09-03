@@ -1,0 +1,30 @@
+experiment: seed_within
+data:
+  pt_file: /path/to/preprocessed_seed.pt
+protocol:
+  outer_folds: 5
+  inner_folds: 5
+  split_seed: 3407
+  subjects: null
+  sessions: null
+training:
+  seed: 3407
+  epochs: 200
+  patience: 30
+  batch_size: 512
+  lr: 0.0003
+  weight_decay: 0.01
+  label_smoothing: 0.05
+  grad_clip: 1.0
+  augment: true
+model:
+  num_classes: 3
+  ms_depth: 6
+  freq_ch: 5
+  dropout: 0.5
+  time_pooling: mean
+runtime:
+  device: auto
+  num_workers: 8
+output:
+  root: outputs/seed_within

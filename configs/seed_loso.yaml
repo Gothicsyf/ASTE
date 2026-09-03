@@ -1,0 +1,25 @@
+experiment: seed_loso
+data:
+  pt_file: /path/to/preprocessed_seed.pt
+protocol:
+  splits: /path/to/generated_seed_loso_splits
+  folds: null
+training:
+  seed: 42
+  epochs: 100
+  patience: 20
+  batch_size: 512
+  lr: 0.0003
+  weight_decay: 0.01
+  label_smoothing: 0.05
+  augment_noise: 0.0
+model:
+  ms_depth: 6
+  dropout: 0.5
+  time_pooling: mean
+runtime:
+  device: auto
+  num_workers: 4
+  resume: false
+output:
+  root: outputs/seed_loso
