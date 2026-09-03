@@ -90,6 +90,10 @@ ASTE/
 └── prepare_splits.py # Strict SEED Session-1 LOSO split generator
 ```
 
+## Acknowledgements
+
+This repository was organized and refined with assistance from OpenAI's ChatGPT. All code and documentation were reviewed by the authors, who retain full responsibility for the content.
+
 ## Citation
 
 Please use the metadata in [`CITATION.cff`](CITATION.cff). A DOI will be added after the first archived release.
