@@ -9,9 +9,9 @@ protocol:
   source_val_subjects: ["07", "15", "17", "18", "19", "31"]
 training:
   seed: 3407
-  epochs: 50
-  batch_size: 512
-  lr: 0.001
+  epochs: 6
+  batch_size: 128
+  lr: 0.00025
   weight_decay: 0.0001
 model:
   init_checkpoint: scratch
@@ -20,7 +20,7 @@ model:
   target_time_len: 128
 bsat:
   lambda_freq: 1.0
-  sensitivity_grid: []
+  sensitivity_grid: [0.25, 0.5, 0.75]
 runtime:
   device: auto
   num_workers: 0

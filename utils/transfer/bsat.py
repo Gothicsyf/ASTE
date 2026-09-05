@@ -206,7 +206,12 @@ def main(argv=None) -> int:
     save_json(out / "config_snapshot.json", config); bundle = bundle_for(args.direction, args, config); save_json(out / "dataset_stats.json", bundle.stats)
     model = build_experiment_model(args.init_checkpoint, device, config)
     best = Path(args.init_checkpoint) if str(args.init_checkpoint).strip().lower() not in {"", "none", "null", "random_init", "scratch", "from_scratch"} else out / "checkpoints" / "best.pt"
-    if best == out / "checkpoints" / "best.pt" and not best.exists():
+    if best == out / "checkpoints" / "best.pt" and best.exists():
+        raise FileExistsError(
+            f"Refusing to reuse an existing source checkpoint: {best}. "
+            "Choose a fresh output directory or pass it explicitly with --init-checkpoint."
+        )
+    if best == out / "checkpoints" / "best.pt":
         train_source_only(model, SourceView(bundle.train_dataset), SourceView(bundle.val_dataset), device, torch.nn.CrossEntropyLoss(), torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay), out, args.epochs, args.batch_size, args.num_workers, None, log)
     ckpt = torch.load(best, map_location=device, weights_only=False)
     model.load_state_dict(ckpt.get("model_state_dict", ckpt))
@@ -221,7 +226,7 @@ def main(argv=None) -> int:
     np.savez(out / "predictions_source_only.npz", **base_payload); save_csv(out / "participant_metrics_source_only.csv", participant_rows(base_payload))
     # The only target access added after this point is complete-set, unlabeled band statistics.
     target_mean, target_std = freq_stats(bundle.target_dataset); np.savez(out / "bsat_stats.npz", source_mean=source_mean.numpy(), source_std=source_std.numpy(), target_mean=target_mean.numpy(), target_std=target_std.numpy())
-    # lambda=1 is the pre-specified primary BSAT evaluation and precedes the sensitivity grid.
+    # Evaluate the configured coefficient first, followed by the post-hoc sensitivity grid.
     lambdas = [float(args.lambda_freq)] + [float(x) for x in args.sensitivity_grid if float(x) not in {0.0, float(args.lambda_freq)}]
     for lam in lambdas:
         view = EvalView(bundle.target_dataset, source_mean, source_std, target_mean if lam else None, target_std if lam else None, lam)
@@ -229,10 +234,10 @@ def main(argv=None) -> int:
         name = "source_only" if lam == 0 else f"bsat_lambda{lam:g}"; np.savez(out / f"predictions_{name}.npz", **payload); save_csv(out / f"participant_metrics_{name}.csv", participant_rows(payload))
         detailed[lam] = result
         all_rows.append({"direction": args.direction, "method": name, "lambda_f": lam, "seed": args.seed, **{k: result[k] for k in ("accuracy", "balanced_accuracy", "macro_f1", "n")}})
-    save_csv(out / "lambda_sensitivity.csv", all_rows); primary = next(r for r in all_rows if r["lambda_f"] == float(args.lambda_freq)); base = next(r for r in all_rows if r["lambda_f"] == 0.0)
+    save_csv(out / "lambda_sensitivity.csv", all_rows); configured = next(r for r in all_rows if r["lambda_f"] == float(args.lambda_freq)); base = next(r for r in all_rows if r["lambda_f"] == 0.0)
     boot = bootstrap(payloads[0.0], payloads[float(args.lambda_freq)], args.seed); save_csv(out / "paired_bootstrap.csv", boot)
-    stage = {"direction": args.direction, "seed": args.seed, "source_train_subjects": train_sub, "source_val_subjects": val_sub, "target_subjects": sorted(set(map(str, bundle.target_dataset.subjects))), "checkpoint": str(best), "checkpoint_hash": sha256(best), "checkpoint_epoch": ckpt.get("best_epoch"), "checkpoint_selection_criterion": "source_validation_accuracy_then_lower_validation_loss", "bsat_enabled": True, "lambda_freq": float(args.lambda_freq), "bsat_eps": 1e-6, "source_stats_source": "source_train_only", "target_stats_source": "complete_unlabeled_target", "target_labels_used_for_bsat": False, "target_labels_used_for_selection": False, "target_bn_update": False, "target_backward": False, "target_pseudo_label": False, "prototype_alignment": False, "target_compactness_enabled": False, "variance_shrinkage_enabled": False, "target_freq_alignment_mode": "none", "source_val": source_eval, "source_only": base, "bsat_primary": primary, "bootstrap": boot, "protocol_audit": {"source_training_target_labels": False, "normalization_target_labels": False, "bsat_statistics_target_labels": False, "lambda_setting_target_labels": False, "checkpoint_selection_target_labels": False, "early_stopping_target_labels": False, "target_adaptation_training": False, "final_evaluation_target_labels": True}}
-    save_json(out / "stage_summary.json", stage); save_json(out / "target_eval.json", {"source_only": detailed[0.0], "bsat_primary": detailed[float(args.lambda_freq)]}); log("COMPLETED source-only and configured BSAT evaluation.")
+    stage = {"direction": args.direction, "seed": args.seed, "source_train_subjects": train_sub, "source_val_subjects": val_sub, "target_subjects": sorted(set(map(str, bundle.target_dataset.subjects))), "checkpoint": str(best), "checkpoint_hash": sha256(best), "checkpoint_epoch": ckpt.get("best_epoch"), "checkpoint_selection_criterion": "source_validation_accuracy_then_lower_validation_loss", "bsat_enabled": True, "lambda_freq": float(args.lambda_freq), "lambda_interpretation": "configured_evaluation_with_posthoc_sensitivity_grid", "bsat_eps": 1e-6, "source_stats_source": "source_train_only", "target_stats_source": "complete_unlabeled_target", "target_labels_used_for_bsat": False, "target_labels_used_for_selection": False, "target_bn_update": False, "target_backward": False, "target_pseudo_label": False, "prototype_alignment": False, "target_compactness_enabled": False, "variance_shrinkage_enabled": False, "target_freq_alignment_mode": "none", "source_val": source_eval, "source_only": base, "bsat_configured": configured, "bootstrap": boot, "protocol_audit": {"source_training_target_labels": False, "normalization_target_labels": False, "bsat_statistics_target_labels": False, "lambda_setting_target_labels": False, "checkpoint_selection_target_labels": False, "early_stopping_target_labels": False, "target_adaptation_training": False, "final_evaluation_target_labels": True}}
+    save_json(out / "stage_summary.json", stage); save_json(out / "target_eval.json", {"source_only": detailed[0.0], "bsat_configured": detailed[float(args.lambda_freq)]}); log("COMPLETED source-only and configured BSAT evaluation.")
     return 0
 
 

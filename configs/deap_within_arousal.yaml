@@ -14,14 +14,14 @@ training:
   batch_size: 512
   lr: 0.001
   weight_decay: 0.0001
-  noise_level: 0.5
 model:
   num_classes: 2
   ms_depth: 6
   freq_ch: 5
   time_in_ch: 32
   time_len: 128
-  dropout: 0.75
+  temporal_kernels: [5, 17, 35]
+  dropout: 0.5
   num_frames: 3
   film_hid: 64
 runtime:

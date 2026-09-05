@@ -68,7 +68,6 @@ def build_deap_args(config: dict[str, Any]) -> list[str]:
         ("seed", "--train-seed", 3407), ("epochs", "--epochs", 200),
         ("patience", "--patience", 60), ("batch_size", "--batch-size", 512),
         ("lr", "--lr", 1e-3), ("weight_decay", "--weight-decay", 1e-4),
-        ("noise_level", "--noise-level", 0.5),
     ):
         add(args, flag, value(config, "training", key, default))
     add(args, "--num-workers", value(config, "runtime", "num_workers", 8))
@@ -93,12 +92,10 @@ def build_seed_within_args(config: dict[str, Any]) -> list[str]:
     add_many(args, "--sessions", value(config, "protocol", "sessions"))
     for key, flag, default in (
         ("seed", "--train-seed", 3407), ("epochs", "--epochs", 200),
-        ("patience", "--patience", 30), ("batch_size", "--batch-size", 512),
+        ("patience", "--patience", 20), ("batch_size", "--batch-size", 512),
         ("lr", "--lr", 3e-4), ("weight_decay", "--weight-decay", 1e-2),
-        ("label_smoothing", "--label-smoothing", 0.05), ("grad_clip", "--grad-clip", 1.0),
     ):
         add(args, flag, value(config, "training", key, default))
-    add(args, "--no-augment", not bool(value(config, "training", "augment", True)), boolean=True)
     add(args, "--num-workers", value(config, "runtime", "num_workers", 8))
     add(args, "--device", value(config, "runtime", "device", "auto"))
     overrides = config.get("model", {})
@@ -110,15 +107,12 @@ def build_seed_within_args(config: dict[str, Any]) -> list[str]:
 def build_seed_loso_args(config: dict[str, Any]) -> list[str]:
     args: list[str] = []
     add(args, "--pt", path_value(value(config, "data", "pt_file"), "data.pt_file"))
-    add(args, "--splits", path_value(value(config, "protocol", "splits"), "protocol.splits"))
     add(args, "--output", path_value(value(config, "output", "root"), "output.root"))
     add_many(args, "--folds", value(config, "protocol", "folds"))
     for key, flag, default in (
         ("epochs", "--epochs", 100), ("patience", "--patience", 20),
         ("batch_size", "--batch-size", 512), ("seed", "--seed", 42),
-        ("augment_noise", "--augment-noise", 0.0), ("lr", "--lr", 3e-4),
-        ("weight_decay", "--weight-decay", 1e-2),
-        ("label_smoothing", "--label-smoothing", 0.05),
+        ("lr", "--lr", 3e-4), ("weight_decay", "--weight-decay", 1e-2),
     ):
         add(args, flag, value(config, "training", key, default))
     for key, flag, default in (

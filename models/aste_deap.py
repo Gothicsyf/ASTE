@@ -184,6 +184,7 @@ class MultiScaleRawEncoder(nn.Module):
         in_ch: int = 32,
         out_ch: int = 48,
         time_len: int = 128,
+        kernel_sizes: Tuple[int, int, int] = (5, 17, 35),
         no_multiscale: bool = False,
         no_time_attention: bool = False,
     ):
@@ -191,21 +192,22 @@ class MultiScaleRawEncoder(nn.Module):
         del time_len
         self.no_multiscale = bool(no_multiscale)
         self.no_time_attention = bool(no_time_attention)
+        k_small, k_medium, k_large = (int(k) for k in kernel_sizes)
 
         if not self.no_multiscale:
             branch_dim = out_ch // 3
             self.conv_small = nn.Sequential(
-                nn.Conv1d(in_ch, branch_dim, kernel_size=5, padding=2),
+                nn.Conv1d(in_ch, branch_dim, kernel_size=k_small, padding=k_small // 2),
                 nn.InstanceNorm1d(branch_dim, affine=True),
                 nn.GELU(),
             )
             self.conv_med = nn.Sequential(
-                nn.Conv1d(in_ch, branch_dim, kernel_size=15, padding=7),
+                nn.Conv1d(in_ch, branch_dim, kernel_size=k_medium, padding=k_medium // 2),
                 nn.InstanceNorm1d(branch_dim, affine=True),
                 nn.GELU(),
             )
             self.conv_large = nn.Sequential(
-                nn.Conv1d(in_ch, branch_dim, kernel_size=25, padding=12),
+                nn.Conv1d(in_ch, branch_dim, kernel_size=k_large, padding=k_large // 2),
                 nn.InstanceNorm1d(branch_dim, affine=True),
                 nn.GELU(),
             )
@@ -216,7 +218,7 @@ class MultiScaleRawEncoder(nn.Module):
             self.conv_med = None
             self.conv_large = None
             self.conv_single = nn.Sequential(
-                nn.Conv1d(in_ch, out_ch, kernel_size=15, padding=7),
+                nn.Conv1d(in_ch, out_ch, kernel_size=k_medium, padding=k_medium // 2),
                 nn.InstanceNorm1d(out_ch, affine=True),
                 nn.GELU(),
             )
@@ -342,6 +344,7 @@ class EEGEmotionNet(nn.Module):
         dropout: float = 0.5,
         num_frames: int = 3,
         film_hid: int = 64,
+        temporal_kernels: Tuple[int, int, int] = (5, 17, 35),
         ablate: str = "none",
         use_convnext_bn: bool = False,
         **kwargs,
@@ -388,6 +391,7 @@ class EEGEmotionNet(nn.Module):
                 in_ch=time_in_ch,
                 out_ch=48,
                 time_len=time_len,
+                kernel_sizes=temporal_kernels,
                 no_multiscale=self.no_time_multiscale,
                 no_time_attention=self.no_time_attention,
             )

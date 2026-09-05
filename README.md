@@ -18,7 +18,7 @@ pip install -r requirements.txt
 
 Download DEAP and SEED from their official providers and follow their respective licenses. This repository does not redistribute either dataset.
 
-The training code expects preprocessed PyTorch files containing aligned frequency and time-domain samples. The main fields are:
+The training code expects preprocessed PyTorch files containing aligned frequency and time-domain samples. Raw EEG preprocessing and RDE-SI construction code are intentionally not included. The main fields are:
 
 ```text
 freq_imgs, time_windows, freq_labels,
@@ -47,17 +47,13 @@ python train.py --config configs/deap_within_arousal.yaml
 python train.py --config configs/seed_within.yaml
 ```
 
-For strict SEED Session-1 LOSO, first generate the fixed cyclic train/validation/test splits:
+For strict SEED Session-1 LOSO, the fixed cyclic 13-train/1-validation/1-test subject splits are generated internally from the dataset metadata:
 
 ```bash
-python prepare_splits.py \
-  --pt /path/to/preprocessed_seed.pt \
-  --output /path/to/generated_seed_loso_splits
-
 python train.py --config configs/seed_loso.yaml
 ```
 
-Cross-dataset BSAT experiments use the same entry point:
+Cross-dataset source-only and frozen-model BSAT experiments use the same entry point. The manuscript's separate pseudo-label/prototype-based main UDA pipeline is not included in this minimal release:
 
 ```bash
 python train.py --config configs/deap_to_seed.yaml
@@ -86,8 +82,7 @@ ASTE/
 ├── models/           # ASTE model variants used by the main protocols
 ├── utils/            # Data interfaces, training engines and metrics
 ├── train.py          # Unified training entry point
-├── evaluate.py       # Evaluation artifact reader
-└── prepare_splits.py # Strict SEED Session-1 LOSO split generator
+└── evaluate.py       # Evaluation artifact reader
 ```
 
 ## Acknowledgements

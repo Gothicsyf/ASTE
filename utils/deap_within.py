@@ -55,7 +55,7 @@ LEGACY_MODEL = {
     "freq_ch": 5,
     "time_in_ch": 32,
     "time_len": 128,
-    "dropout": 0.75,
+    "dropout": 0.5,
     "num_frames": 3,
     "film_hid": 64,
 }
@@ -154,7 +154,6 @@ class NormalizedIndexDataset(Dataset):
         seq_std: torch.Tensor,
         img_mean: torch.Tensor,
         img_std: torch.Tensor,
-        noise_level: float = 0.0,
     ):
         self.repository = repository
         self.indices = np.asarray(indices, dtype=np.int64)
@@ -162,7 +161,6 @@ class NormalizedIndexDataset(Dataset):
         self.seq_std = seq_std.reshape(-1, 1).float()
         self.img_mean = img_mean.reshape(-1, 1, 1).float()
         self.img_std = img_std.reshape(-1, 1, 1).float()
-        self.noise_level = float(noise_level)
 
     def __len__(self) -> int:
         return int(self.indices.shape[0])
@@ -174,9 +172,6 @@ class NormalizedIndexDataset(Dataset):
         y = self.repository.labels[g]
         x_seq = (x_seq - self.seq_mean) / (self.seq_std + 1e-6)
         x_img = (x_img - self.img_mean) / (self.img_std + 1e-6)
-        if self.noise_level > 0.0:
-            x_seq = x_seq + torch.randn_like(x_seq) * self.noise_level
-            x_img = x_img + torch.randn_like(x_img) * self.noise_level
         return x_seq, x_img, y
 
 
@@ -344,12 +339,8 @@ def train_and_validate(
     run_root: Path,
 ) -> Dict[str, Any]:
     seq_mean, seq_std, img_mean, img_std = compute_norm_stats(repository, split["inner_train"])
-    train_ds = NormalizedIndexDataset(
-        repository, split["inner_train"], seq_mean, seq_std, img_mean, img_std, noise_level=args.noise_level
-    )
-    val_ds = NormalizedIndexDataset(
-        repository, split["inner_val"], seq_mean, seq_std, img_mean, img_std, noise_level=0.0
-    )
+    train_ds = NormalizedIndexDataset(repository, split["inner_train"], seq_mean, seq_std, img_mean, img_std)
+    val_ds = NormalizedIndexDataset(repository, split["inner_val"], seq_mean, seq_std, img_mean, img_std)
     train_loader = DataLoader(
         train_ds, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers,
         pin_memory=device.type == "cuda",
@@ -381,15 +372,12 @@ def train_and_validate(
         val_res, _, _, _ = evaluate_dataset(model, val_loader, device, criterion, use_amp)
 
         best_so_far = 0
-        if val_res["accuracy"] > best_val_acc and val_res["accuracy"] < 1.0:
+        if val_res["accuracy"] > best_val_acc:
             best_val_acc = float(val_res["accuracy"])
             best_epoch = int(epoch)
             best_state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
             patience_counter = 0
             best_so_far = 1
-        elif val_res["accuracy"] >= 1.0:
-            logger.info(f"  val_acc reached 1.0 at epoch {epoch}; stopping fold early")
-            break
         else:
             patience_counter += 1
 
@@ -422,7 +410,7 @@ def train_and_validate(
     if best_state is None:
         # legacy guard rejected a perfect val epoch as best; fall back to last state
         logger.warning(
-            f"  no best state recorded (val acc >= 1.0 in every epoch); falling back to last epoch "
+            f"  no best state recorded; falling back to last epoch "
             f"for subject={split['subject']} fold={split['outer_fold']}"
         )
         best_state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
@@ -457,9 +445,7 @@ def evaluate_fixed_checkpoint(
     device: torch.device,
 ) -> Tuple[Dict[str, float], np.ndarray, np.ndarray, np.ndarray]:
     seq_mean, seq_std, img_mean, img_std = compute_norm_stats(repository, split["inner_train"])
-    test_ds = NormalizedIndexDataset(
-        repository, split["outer_test"], seq_mean, seq_std, img_mean, img_std, noise_level=0.0
-    )
+    test_ds = NormalizedIndexDataset(repository, split["outer_test"], seq_mean, seq_std, img_mean, img_std)
     test_loader = DataLoader(
         test_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers,
         pin_memory=device.type == "cuda",
@@ -505,7 +491,6 @@ def write_config_snapshot(run_root: Path, args: Any, protocol: Dict[str, Any]) -
         "epochs": int(args.epochs),
         "patience": int(args.patience),
         "batch_size": int(args.batch_size),
-        "noise_level_train_only": float(args.noise_level),
         "scheduler": "none",
         "protocol_notes": protocol,
     }
@@ -718,7 +703,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
-    parser.add_argument("--noise-level", type=float, default=0.5)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     parser.add_argument("--model-overrides", default=None, help="JSON dict of EEGEmotionNet kwargs")

@@ -3,9 +3,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import os
 import random
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -98,9 +98,51 @@ def loader(dataset, batch_size, workers, shuffle):
     return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, num_workers=workers, pin_memory=True)
 
 
-def run_fold(args, payload: dict, split_path: Path, device: torch.device) -> dict:
-    split = json.loads(split_path.read_text(encoding="utf-8"))
-    fold_name = split_path.stem
+def build_cyclic_splits(payload: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Build the manuscript's fixed SEED Session-1 13/1/1 LOSO folds in memory."""
+    freq_subjects = [int(x) for x in payload["freq_subjects"]]
+    freq_sessions = [str(x) for x in payload["freq_sessions"]]
+    time_subjects = [int(x) for x in payload["time_subjects"]]
+    time_sessions = [str(x) for x in payload["time_sessions"]]
+    if freq_subjects != time_subjects or freq_sessions != time_sessions:
+        raise RuntimeError("Frequency/time sample metadata are not aligned")
+    subjects = sorted(set(freq_subjects))
+    if subjects != list(range(1, 16)):
+        raise RuntimeError(f"Expected SEED subjects 1..15, got {subjects}")
+    first_session = {
+        subject: sorted({session for owner, session in zip(freq_subjects, freq_sessions) if owner == subject})[0]
+        for subject in subjects
+    }
+    session1_indices = [
+        index for index, (subject, session) in enumerate(zip(freq_subjects, freq_sessions))
+        if session == first_session[subject]
+    ]
+    folds: list[tuple[str, dict[str, Any]]] = []
+    for test_subject in subjects:
+        validation_subject = test_subject + 1 if test_subject < 15 else 1
+        training_subjects = [s for s in subjects if s not in (test_subject, validation_subject)]
+        split = {
+            "dataset": "SEED",
+            "session": 1,
+            "session_dates": {str(k): v for k, v in first_session.items()},
+            "test_subject": test_subject,
+            "validation_subject": validation_subject,
+            "training_subjects": training_subjects,
+            "train_indices": [i for i in session1_indices if freq_subjects[i] in training_subjects],
+            "validation_indices": [i for i in session1_indices if freq_subjects[i] == validation_subject],
+            "test_indices": [i for i in session1_indices if freq_subjects[i] == test_subject],
+        }
+        index_sets = [set(split[key]) for key in ("train_indices", "validation_indices", "test_indices")]
+        if any(not indices for indices in index_sets):
+            raise RuntimeError(f"Empty LOSO partition for test subject {test_subject}")
+        if index_sets[0] & index_sets[1] or index_sets[0] & index_sets[2] or index_sets[1] & index_sets[2]:
+            raise RuntimeError(f"Overlapping LOSO partitions for test subject {test_subject}")
+        fold_name = f"fold_testS{test_subject:02d}_valS{validation_subject:02d}"
+        folds.append((fold_name, split))
+    return folds
+
+
+def run_fold(args, payload: dict, fold_name: str, split: dict, device: torch.device) -> dict:
     fold_dir = args.output / fold_name
     result_path = fold_dir / "result.json"
     if args.resume and result_path.exists():
@@ -110,7 +152,7 @@ def run_fold(args, payload: dict, split_path: Path, device: torch.device) -> dic
 
     stats = fit_train_stats(payload, split["train_indices"])
     torch.save(stats, fold_dir / "train_fitted_stats.pt")
-    train_ds = StrictSeedDataset(payload, split["train_indices"], stats, augment_noise=args.augment_noise)
+    train_ds = StrictSeedDataset(payload, split["train_indices"], stats)
     val_ds = StrictSeedDataset(payload, split["validation_indices"], stats)
     train_loader = loader(train_ds, args.batch_size, args.workers, True)
     val_loader = loader(val_ds, args.batch_size, args.workers, False)
@@ -123,7 +165,7 @@ def run_fold(args, payload: dict, split_path: Path, device: torch.device) -> dic
         time_pooling=args.time_pooling,
     ).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-    train_criterion = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
+    train_criterion = nn.CrossEntropyLoss()
     eval_criterion = nn.CrossEntropyLoss()
     best_loss = float("inf")
     best_epoch = 0
@@ -176,7 +218,6 @@ def run_fold(args, payload: dict, split_path: Path, device: torch.device) -> dic
 def main(argv=None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--pt", type=Path, required=True)
-    p.add_argument("--splits", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--folds", nargs="*", type=int)
     p.add_argument("--epochs", type=int, default=100)
@@ -184,10 +225,8 @@ def main(argv=None) -> int:
     p.add_argument("--batch-size", type=int, default=512)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--augment-noise", type=float, default=0.0)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weight-decay", type=float, default=1e-2)
-    p.add_argument("--label-smoothing", type=float, default=0.05)
     p.add_argument("--ms-depth", type=int, default=6)
     p.add_argument("--dropout", type=float, default=0.5)
     p.add_argument("--time-pooling", choices=["mean", "mean_std"], default="mean")
@@ -200,11 +239,11 @@ def main(argv=None) -> int:
     if args.device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested but not available")
     device = torch.device("cpu" if args.device == "cpu" else ("cuda" if torch.cuda.is_available() else "cpu"))
-    split_files = sorted(args.splits.glob("fold_testS*_valS*.json"))
+    split_items = build_cyclic_splits(payload)
     if args.folds:
         wanted = set(args.folds)
-        split_files = [f for f in split_files if int(f.name.split("testS")[1][:2]) in wanted]
-    results = [run_fold(args, payload, path, device) for path in split_files]
+        split_items = [item for item in split_items if int(item[1]["test_subject"]) in wanted]
+    results = [run_fold(args, payload, name, split, device) for name, split in split_items]
     (args.output / "run_results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0
 

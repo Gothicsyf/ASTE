@@ -143,6 +143,11 @@ class SeedWithinRepository:
                 f"Stop condition: SEED labels must be {{0,1,2}}, found {uniq_labels}; "
                 "label encoding does not match project README."
             )
+        for trial_key in np.unique(self.trial_keys):
+            trial_indices = np.flatnonzero(self.trial_keys == trial_key)
+            index_tensor = torch.as_tensor(trial_indices, dtype=torch.long)
+            if torch.unique(self.labels[index_tensor]).numel() != 1:
+                raise RuntimeError(f"Trial {trial_key!r} contains inconsistent labels")
 
         self.indices_by_block: Dict[str, np.ndarray] = {}
         block_set = set()
@@ -193,64 +198,25 @@ class SeedWithinRepository:
 
 
 class SeedIndexDataset(Dataset):
-    """Sample reader over global PT indices with train-only min/max stats.
-
-    img frames follow the reference 3-frame construction: [idx-1, idx, idx+1]
-    with a guard (same subject, same session, same label, same trial) applied to
-    EVERY frame — the reference applied the trial guard only to the time branch;
-    the frequency branch must respect the same grouping to avoid window features
-    spilling across trial (and thus fold) boundaries.
-    """
+    """Sample reader over global PT indices with train-only min/max stats."""
 
     def __init__(
         self,
         repository: SeedWithinRepository,
         indices: np.ndarray,
         stats: Dict[str, torch.Tensor],
-        augment: bool = False,
     ):
         self.repository = repository
         self.indices = np.asarray(indices, dtype=np.int64)
         self.stats = stats
-        self.augment = bool(augment)
-        self.affiner = None
-        if self.augment:
-            try:
-                import torchvision.transforms as T
-
-                self.affiner = T.RandomAffine(degrees=0, translate=(0.0625, 0.0625))
-            except Exception as exc:  # pragma: no cover
-                raise RuntimeError(f"augment requested but torchvision unavailable: {exc}")
 
     def __len__(self) -> int:
         return int(self.indices.shape[0])
 
-    def _frame_indices(self, g: int) -> List[int]:
-        r = self.repository
-        idx_cur = int(g)
-        subj_cur = r.subjects[idx_cur]
-        sess_cur = r.sessions[idx_cur]
-        label_cur = int(r.labels[idx_cur])
-        trial_cur = r.trial_keys[idx_cur]
-        out = []
-        for i in (idx_cur - 1, idx_cur, idx_cur + 1):
-            if i < 0 or i >= int(r.labels.size(0)):
-                out.append(idx_cur)
-            elif not (r.subjects[i] == subj_cur and int(r.sessions[i]) == sess_cur
-                      and int(r.labels[i]) == label_cur and str(r.trial_keys[i]) == trial_cur):
-                out.append(idx_cur)
-            else:
-                out.append(i)
-        return out
-
     def __getitem__(self, idx: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         g = int(self.indices[idx])
-        frames = self._frame_indices(g)
-        frame_imgs = [self.repository.img[i].float() for i in frames]
-        x_img = torch.stack(frame_imgs, dim=0)  # [3, CH, H, W]
+        x_img = self.repository.img[g].float()  # [B, H, W]
         x_img = normalize_img(x_img, self.stats)
-        if self.affiner is not None:
-            x_img = self.affiner(x_img)
         x_seq = normalize_seq(self.repository.seq[g].float(), self.stats)  # [C, T]
         y = self.repository.labels[g]
         return x_seq, x_img, y
@@ -352,9 +318,7 @@ def build_model(model_overrides: Optional[Dict[str, Any]]) -> EEGEmotionNet:
     return EEGEmotionNet(**params)
 
 
-def train_epoch(
-    model, loader, optimizer, scaler, criterion, device, use_amp, grad_clip: float
-) -> Dict[str, float]:
+def train_epoch(model, loader, optimizer, scaler, criterion, device, use_amp) -> Dict[str, float]:
     model.train()
     y_true: List[int] = []
     y_pred: List[int] = []
@@ -370,9 +334,6 @@ def train_epoch(
             logits = outputs[0] if isinstance(outputs, tuple) else outputs
             loss = criterion(logits, targets)
         scaler.scale(loss).backward()
-        if grad_clip > 0.0:
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=float(grad_clip))
         scaler.step(optimizer)
         scaler.update()
         y_pred.extend(torch.argmax(logits, dim=1).detach().cpu().tolist())
@@ -421,8 +382,8 @@ def train_and_validate(
     run_root: Path,
 ) -> Dict[str, Any]:
     stats = compute_minmax_stats(repository.img, repository.seq, split["inner_train"])
-    train_ds = SeedIndexDataset(repository, split["inner_train"], stats, augment=args.augment)
-    val_ds = SeedIndexDataset(repository, split["inner_val"], stats, augment=False)
+    train_ds = SeedIndexDataset(repository, split["inner_train"], stats)
+    val_ds = SeedIndexDataset(repository, split["inner_val"], stats)
     train_loader = DataLoader(
         train_ds, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers,
         pin_memory=device.type == "cuda",
@@ -434,11 +395,7 @@ def train_and_validate(
 
     model = build_model(args.model_overrides).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-    criterion = torch.nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode="min", factor=0.5, patience=3, threshold=1e-4,
-        threshold_mode="rel", cooldown=0, min_lr=1e-6, eps=1e-8,
-    )
+    criterion = torch.nn.CrossEntropyLoss()
     use_amp = device.type == "cuda"
     scaler = make_grad_scaler(use_amp)
 
@@ -456,20 +413,16 @@ def train_and_validate(
     last_epoch_seen = 1
     for epoch in range(1, int(args.epochs) + 1):
         last_epoch_seen = epoch
-        train_res = train_epoch(model, train_loader, optimizer, scaler, criterion, device, use_amp, args.grad_clip)
+        train_res = train_epoch(model, train_loader, optimizer, scaler, criterion, device, use_amp)
         val_res, _, _, _ = evaluate_dataset(model, val_loader, device, criterion, use_amp)
-        scheduler.step(val_res["loss"])
 
         best_so_far = 0
-        if val_res["accuracy"] > best_val_acc and val_res["accuracy"] < 1.0:
+        if val_res["accuracy"] > best_val_acc:
             best_val_acc = float(val_res["accuracy"])
             best_epoch = int(epoch)
             best_state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
             patience_counter = 0
             best_so_far = 1
-        elif val_res["accuracy"] >= 1.0:
-            logger.info(f"  val_acc reached 1.0 at epoch {epoch}; stopping fold early")
-            break
         else:
             patience_counter += 1
 
@@ -536,14 +489,14 @@ def evaluate_fixed_checkpoint(
     device: torch.device,
 ) -> Tuple[Dict[str, float], np.ndarray, np.ndarray, np.ndarray]:
     stats = compute_minmax_stats(repository.img, repository.seq, split["inner_train"])
-    test_ds = SeedIndexDataset(repository, split["outer_test"], stats, augment=False)
+    test_ds = SeedIndexDataset(repository, split["outer_test"], stats)
     test_loader = DataLoader(
         test_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers,
         pin_memory=device.type == "cuda",
     )
     model = build_model(args.model_overrides).to(device)
     model.load_state_dict(best_state)
-    criterion = torch.nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
+    criterion = torch.nn.CrossEntropyLoss()
     use_amp = device.type == "cuda"
     metrics, y_true, y_pred, y_prob = evaluate_dataset(model, test_loader, device, criterion, use_amp)
     del model
@@ -582,10 +535,7 @@ def write_config_snapshot(run_root: Path, args: Any, protocol: Dict[str, Any]) -
         "epochs": int(args.epochs),
         "patience": int(args.patience),
         "batch_size": int(args.batch_size),
-        "label_smoothing": float(args.label_smoothing),
-        "grad_clip": float(args.grad_clip),
-        "train_augment_random_affine": bool(args.augment),
-        "scheduler": {"name": "ReduceLROnPlateau", "mode": "min", "factor": 0.5, "patience": 3},
+        "scheduler": "none",
         "protocol_notes": protocol,
     }
     blob = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
@@ -784,19 +734,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--subjects", nargs="*", type=int, default=None, help="1-15, e.g. --subjects 1 6")
     parser.add_argument("--sessions", nargs="*", type=int, default=None, help="session ids, e.g. 20130709")
     parser.add_argument("--epochs", type=int, default=200)
-    parser.add_argument("--patience", type=int, default=30)
+    parser.add_argument("--patience", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--weight-decay", type=float, default=1e-2)
-    parser.add_argument("--label-smoothing", type=float, default=0.05)
-    parser.add_argument("--grad-clip", type=float, default=1.0)
-    parser.add_argument("--no-augment", action="store_true", dest="no_augment", default=False)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     parser.add_argument("--model-overrides", default=None, help="JSON dict of EEGEmotionNet kwargs")
     args = parser.parse_args(argv)
     args.model_overrides = json.loads(args.model_overrides) if args.model_overrides else None
-    args.augment = not args.no_augment
     args.run_outer_folds = int(args.run_outer_folds) if args.run_outer_folds else int(args.outer_folds)
     if not (1 <= args.run_outer_folds <= args.outer_folds):
         raise ValueError(f"--run-outer-folds {args.run_outer_folds} must be within [1, outer_folds={args.outer_folds}]")
@@ -832,7 +778,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "test_evaluations_per_fold": 1,
         "checkpoint_selection_metric": "val_accuracy",
         "no_train_eval_contact": "outer_test never enters train/val loaders",
-        "image_frame_guard": "same subject/session/label/trial as reference time-branch guard",
+        "spectral_input": "one RDE-SI tensor per 1-s sample; no neighbouring-window stacking",
     }
     write_config_snapshot(output_root, args, protocol_notes)
     write_environment(output_root, args, archive_root)
@@ -855,7 +801,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     fold_records: List[Dict[str, Any]] = []
     history_rows: List[Dict[str, Any]] = []
     pred_rows: List[Dict[str, Any]] = []
-    subject_metric_dicts: List[Dict[str, Any]] = []
+    participant_session_metrics: List[Dict[str, Any]] = []
 
     for block_key in block_keys:
         subject, _ = repository.parse_block(block_key)
@@ -888,9 +834,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         y_true_arr = np.asarray([r["y_true"] for r in subject_preds], dtype=np.int64)
         y_pred_arr = np.asarray([r["y_pred"] for r in subject_preds], dtype=np.int64)
-        subj_metrics = compute_class_metrics(y_true_arr, y_pred_arr, num_classes=NUM_CLASSES)
-        subj_metrics["subject"] = subject
-        subject_metric_dicts.append(subj_metrics)
+        block_metrics = compute_class_metrics(y_true_arr, y_pred_arr, num_classes=NUM_CLASSES)
+        block_metrics["subject"] = subject
+        block_metrics["session"] = str(repository.parse_block(block_key)[1])
+        participant_session_metrics.append(block_metrics)
+
+    subject_metric_dicts: List[Dict[str, Any]] = []
+    for subject in sorted({str(row["subject"]) for row in pred_rows}):
+        rows = [row for row in pred_rows if str(row["subject"]) == subject]
+        subject_metrics = compute_class_metrics(
+            [int(row["y_true"]) for row in rows], [int(row["y_pred"]) for row in rows], num_classes=NUM_CLASSES
+        )
+        subject_metrics["subject"] = subject
+        subject_metric_dicts.append(subject_metrics)
+
+    session_metric_dicts: List[Dict[str, Any]] = []
+    for session in sorted({str(item["session"]) for item in participant_session_metrics}):
+        blocks = [item for item in participant_session_metrics if str(item["session"]) == session]
+        session_metric_dicts.append({
+            "session": session,
+            "accuracy": float(np.mean([float(item["accuracy"]) for item in blocks])),
+        })
 
     last_ckpt = fold_records[-1]["ckpt_path"]
     shutil.copy(last_ckpt, output_root / "checkpoints" / "best.pt")
@@ -908,6 +872,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     write_summary_seed(
         output_root / "results" / "summary_seed.csv",
         EXPERIMENT, DATASET, args.task, TARGET_ACCESS, args.train_seed, subject_metric_dicts, pooled,
+        reporting_metrics=session_metric_dicts, reporting_unit="session",
     )
 
     stats_payload = {

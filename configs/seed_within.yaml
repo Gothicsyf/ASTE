@@ -10,13 +10,10 @@ protocol:
 training:
   seed: 3407
   epochs: 200
-  patience: 30
+  patience: 20
   batch_size: 512
   lr: 0.0003
   weight_decay: 0.01
-  label_smoothing: 0.05
-  grad_clip: 1.0
-  augment: true
 model:
   num_classes: 3
   ms_depth: 6

@@ -10,7 +10,7 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
 
@@ -69,7 +69,7 @@ SUMMARY_SEED_COLUMNS = [
     "experiment", "dataset", "task", "target_access", "seed",
     "n_subjects", "n_samples", "accuracy", "balanced_accuracy", "macro_precision",
     "macro_recall", "macro_f1", "majority_accuracy",
-    "subject_mean_accuracy", "subject_sd_accuracy",
+    "reporting_unit", "reporting_unit_count", "reporting_mean_accuracy", "reporting_sd_accuracy",
 ]
 
 
@@ -111,8 +111,11 @@ def write_summary_seed(
     seed: int,
     subject_metrics: Sequence[Dict[str, Any]],
     pooled_metrics: Dict[str, Any],
+    reporting_metrics: Optional[Sequence[Dict[str, Any]]] = None,
+    reporting_unit: str = "subject",
 ) -> None:
-    subject_accs = [float(m["accuracy"]) for m in subject_metrics]
+    units = list(reporting_metrics) if reporting_metrics is not None else list(subject_metrics)
+    unit_accs = [float(m["accuracy"]) for m in units]
     row = {
         "experiment": experiment,
         "dataset": dataset,
@@ -121,8 +124,10 @@ def write_summary_seed(
         "seed": int(seed),
         "n_subjects": int(len(subject_metrics)),
         "n_samples": int(pooled_metrics["n_samples"]),
-        "subject_mean_accuracy": round(float(np.mean(subject_accs)), 6) if subject_accs else "",
-        "subject_sd_accuracy": round(float(np.std(subject_accs)), 6) if subject_accs else "",
+        "reporting_unit": str(reporting_unit),
+        "reporting_unit_count": int(len(units)),
+        "reporting_mean_accuracy": round(float(np.mean(unit_accs)), 6) if unit_accs else "",
+        "reporting_sd_accuracy": round(float(np.std(unit_accs)), 6) if unit_accs else "",
     }
     row.update(row_from_metrics(pooled_metrics))
     with open(output_path, "w", newline="", encoding="utf-8") as f:

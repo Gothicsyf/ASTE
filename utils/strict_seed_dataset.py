@@ -43,44 +43,23 @@ def fit_train_stats(payload: dict, train_indices: Sequence[int], chunk_size: int
 
 
 class StrictSeedDataset(Dataset):
-    def __init__(self, payload: dict, indices: Sequence[int], stats: FrozenTrainStats, augment_noise: float = 0.0):
+    def __init__(self, payload: dict, indices: Sequence[int], stats: FrozenTrainStats):
         self.payload = payload
         self.indices = [int(i) for i in indices]
         self.stats = stats
-        self.augment_noise = float(augment_noise)
         labels = payload["freq_labels"]
         unique = sorted(int(x) for x in torch.unique(labels).tolist())
         if len(unique) != 3:
             raise ValueError(f"Expected three classes, got {unique}")
         self.label_map = {value: idx for idx, value in enumerate(unique)}
-        self.subjects = [int(x) for x in payload["freq_subjects"]]
-        self.sessions = [str(x) for x in payload["freq_sessions"]]
-        self.trial_keys = [str(x) for x in payload["freq_trial_keys"]]
-
     def __len__(self) -> int:
         return len(self.indices)
 
-    def _neighbor(self, raw_index: int, offset: int) -> int:
-        candidate = raw_index + offset
-        if candidate < 0 or candidate >= len(self.subjects):
-            return raw_index
-        if self.subjects[candidate] != self.subjects[raw_index]:
-            return raw_index
-        if self.sessions[candidate] != self.sessions[raw_index]:
-            return raw_index
-        if self.trial_keys[candidate] != self.trial_keys[raw_index]:
-            return raw_index
-        return candidate
-
     def __getitem__(self, item: int):
         raw_index = self.indices[int(item)]
-        frame_indices = [self._neighbor(raw_index, offset) for offset in (-1, 0, 1)]
-        freq = self.payload["freq_imgs"][frame_indices].float()
+        freq = self.payload["freq_imgs"][raw_index].float()
         time = self.payload["time_windows"][raw_index].float()
-        freq = (freq - self.stats.freq_mean) / (self.stats.freq_std + 1e-6)
+        freq = (freq - self.stats.freq_mean.squeeze(0)) / (self.stats.freq_std.squeeze(0) + 1e-6)
         time = (time - self.stats.time_mean.squeeze(0)) / (self.stats.time_std.squeeze(0) + 1e-6)
-        if self.augment_noise > 0:
-            freq = freq + torch.randn_like(freq) * self.augment_noise
-            time = time + torch.randn_like(time) * self.augment_noise
         label = self.label_map[int(self.payload["freq_labels"][raw_index].item())]
         return freq, time, torch.tensor(label, dtype=torch.long), torch.tensor(raw_index, dtype=torch.long)
