@@ -2,7 +2,7 @@
 
 Official PyTorch implementation of **Adaptive Spectral Topology Encoding with Temporal Dynamics for EEG Emotion Recognition**.
 
-ASTE combines spectral-topology representations with a temporal EEG branch. The repository contains the main within-subject, subject-independent and bidirectional cross-dataset BSAT experiments reported with the method. Ablation experiment runners/configurations, datasets, checkpoints and generated logs are intentionally not included.
+ASTE combines spectral-topology representations with a temporal EEG branch. This repository covers the DEAP and SEED within-subject protocols, SEED LOSO, and bidirectional source-only and frozen-model BSAT evaluation. SEED-IV, the main transductive UDA pipeline, private-data experiments and ablations are outside the scope of this release.
 
 ## Installation
 
@@ -28,6 +28,8 @@ time_subjects, time_sessions, time_trial_keys
 
 DEAP frequency images are expected as `[N, 5, 32, 32]` and time windows as `[N, 32, 128]`. SEED frequency images are expected as `[N, 5, 32, 32]` and time windows as `[N, 62, 200]`.
 
+For SEED within-subject and LOSO runs, use maps constructed from the 62-electrode montage with bands 1–4, 4–8, 8–14, 14–31 and 31–50 Hz. DEAP within-subject and both cross-dataset directions use bands 4–8, 8–14, 14–20, 20–31 and 31–45 Hz. For cross-dataset runs, build both sets of maps from the same 32 name-matched electrodes listed in manuscript §4.1.1. In particular, use a separate SEED input file for transfer. Its spectral maps must already use the matched montage and common bands, while its time-domain tensor retains the full SEED channel order for the transfer loader to select and reorder.
+
 Edit the paths at the top of the selected file under `configs/`. No local dataset path is committed to Git.
 
 ## Training
@@ -47,7 +49,7 @@ python train.py --config configs/deap_within_arousal.yaml
 python train.py --config configs/seed_within.yaml
 ```
 
-For strict SEED Session-1 LOSO, the fixed cyclic 13-train/1-validation/1-test subject splits are generated internally from the dataset metadata:
+SEED LOSO runs 15 cyclic folds independently in each of the three sessions, with 13 training, one validation and one test participant per fold. Use `protocol.sessions` to select specific sessions.
 
 ```bash
 python train.py --config configs/seed_loso.yaml
@@ -91,7 +93,7 @@ This repository was organized and refined with assistance from OpenAI's ChatGPT.
 
 ## Citation
 
-Please use the metadata in [`CITATION.cff`](CITATION.cff). A DOI will be added after the first archived release.
+Please use the metadata in [`CITATION.cff`](CITATION.cff). The archived release is available on [Zenodo](https://doi.org/10.5281/zenodo.22282693).
 
 ## License
 

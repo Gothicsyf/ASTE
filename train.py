@@ -109,6 +109,7 @@ def build_seed_loso_args(config: dict[str, Any]) -> list[str]:
     add(args, "--pt", path_value(value(config, "data", "pt_file"), "data.pt_file"))
     add(args, "--output", path_value(value(config, "output", "root"), "output.root"))
     add_many(args, "--folds", value(config, "protocol", "folds"))
+    add_many(args, "--sessions", value(config, "protocol", "sessions"))
     for key, flag, default in (
         ("epochs", "--epochs", 100), ("patience", "--patience", 20),
         ("batch_size", "--batch-size", 512), ("seed", "--seed", 42),

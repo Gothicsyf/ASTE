@@ -3,6 +3,7 @@ data:
   pt_file: /path/to/preprocessed_seed.pt
 protocol:
   folds: null
+  sessions: [1, 2, 3]
 training:
   seed: 42
   epochs: 100

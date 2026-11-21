@@ -375,7 +375,7 @@ def train_and_validate(
         if val_res["accuracy"] > best_val_acc:
             best_val_acc = float(val_res["accuracy"])
             best_epoch = int(epoch)
-            best_state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
+            best_state = {k: v.detach().to("cpu", copy=True) for k, v in model.state_dict().items()}
             patience_counter = 0
             best_so_far = 1
         else:

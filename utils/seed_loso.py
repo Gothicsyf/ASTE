@@ -98,8 +98,8 @@ def loader(dataset, batch_size, workers, shuffle):
     return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, num_workers=workers, pin_memory=True)
 
 
-def build_cyclic_splits(payload: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """Build the manuscript's fixed SEED Session-1 13/1/1 LOSO folds in memory."""
+def build_cyclic_splits(payload: dict[str, Any], sessions=(1, 2, 3)) -> list[tuple[str, dict[str, Any]]]:
+    """Build independent cyclic SEED LOSO folds for each requested session."""
     freq_subjects = [int(x) for x in payload["freq_subjects"]]
     freq_sessions = [str(x) for x in payload["freq_sessions"]]
     time_subjects = [int(x) for x in payload["time_subjects"]]
@@ -109,13 +109,26 @@ def build_cyclic_splits(payload: dict[str, Any]) -> list[tuple[str, dict[str, An
     subjects = sorted(set(freq_subjects))
     if subjects != list(range(1, 16)):
         raise RuntimeError(f"Expected SEED subjects 1..15, got {subjects}")
-    first_session = {
-        subject: sorted({session for owner, session in zip(freq_subjects, freq_sessions) if owner == subject})[0]
+    dates = {
+        subject: sorted({session for owner, session in zip(freq_subjects, freq_sessions) if owner == subject})
         for subject in subjects
     }
-    session1_indices = [
+    if list(payload["freq_trial_keys"]) != list(payload["time_trial_keys"]):
+        raise RuntimeError("Frequency/time trial keys are not aligned")
+    return [
+        fold
+        for session in sessions
+        for fold in build_session_folds(freq_subjects, freq_sessions, subjects, dates, session)
+    ]
+
+
+def build_session_folds(freq_subjects, freq_sessions, subjects, dates, session):
+    if session not in (1, 2, 3) or any(len(dates[s]) < session for s in subjects):
+        raise ValueError(f"SEED session {session} is unavailable for one or more participants")
+    session_dates = {subject: dates[subject][session - 1] for subject in subjects}
+    session_indices = [
         index for index, (subject, session) in enumerate(zip(freq_subjects, freq_sessions))
-        if session == first_session[subject]
+        if session == session_dates[subject]
     ]
     folds: list[tuple[str, dict[str, Any]]] = []
     for test_subject in subjects:
@@ -123,21 +136,21 @@ def build_cyclic_splits(payload: dict[str, Any]) -> list[tuple[str, dict[str, An
         training_subjects = [s for s in subjects if s not in (test_subject, validation_subject)]
         split = {
             "dataset": "SEED",
-            "session": 1,
-            "session_dates": {str(k): v for k, v in first_session.items()},
+            "session": session,
+            "session_dates": {str(k): v for k, v in session_dates.items()},
             "test_subject": test_subject,
             "validation_subject": validation_subject,
             "training_subjects": training_subjects,
-            "train_indices": [i for i in session1_indices if freq_subjects[i] in training_subjects],
-            "validation_indices": [i for i in session1_indices if freq_subjects[i] == validation_subject],
-            "test_indices": [i for i in session1_indices if freq_subjects[i] == test_subject],
+            "train_indices": [i for i in session_indices if freq_subjects[i] in training_subjects],
+            "validation_indices": [i for i in session_indices if freq_subjects[i] == validation_subject],
+            "test_indices": [i for i in session_indices if freq_subjects[i] == test_subject],
         }
         index_sets = [set(split[key]) for key in ("train_indices", "validation_indices", "test_indices")]
         if any(not indices for indices in index_sets):
             raise RuntimeError(f"Empty LOSO partition for test subject {test_subject}")
         if index_sets[0] & index_sets[1] or index_sets[0] & index_sets[2] or index_sets[1] & index_sets[2]:
             raise RuntimeError(f"Overlapping LOSO partitions for test subject {test_subject}")
-        fold_name = f"fold_testS{test_subject:02d}_valS{validation_subject:02d}"
+        fold_name = f"session{session}/fold_testS{test_subject:02d}_valS{validation_subject:02d}"
         folds.append((fold_name, split))
     return folds
 
@@ -205,7 +218,7 @@ def run_fold(args, payload: dict, fold_name: str, split: dict, device: torch.dev
     guard.authorize_once()
     test_result = run_epoch(model, test_loader, eval_criterion, device)
     test_result.update({
-        "method": "ASTE", "session": 1, "test_subject": split["test_subject"],
+        "method": "ASTE", "session": split["session"], "test_subject": split["test_subject"],
         "validation_subject": split["validation_subject"], "best_epoch": best_epoch,
         "n_test": len(test_ds), "seed": args.seed, "checkpoint": str(fold_dir / "best.pt"),
         "test_guard_calls": guard.evaluation_calls,
@@ -220,6 +233,7 @@ def main(argv=None) -> int:
     p.add_argument("--pt", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--folds", nargs="*", type=int)
+    p.add_argument("--sessions", nargs="+", type=int, choices=(1, 2, 3), default=[1, 2, 3])
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--patience", type=int, default=20)
     p.add_argument("--batch-size", type=int, default=512)
@@ -239,7 +253,7 @@ def main(argv=None) -> int:
     if args.device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested but not available")
     device = torch.device("cpu" if args.device == "cpu" else ("cuda" if torch.cuda.is_available() else "cpu"))
-    split_items = build_cyclic_splits(payload)
+    split_items = build_cyclic_splits(payload, dict.fromkeys(args.sessions))
     if args.folds:
         wanted = set(args.folds)
         split_items = [item for item in split_items if int(item[1]["test_subject"]) in wanted]
