@@ -81,7 +81,7 @@ def build_deap_args(config: dict[str, Any]) -> list[str]:
 def build_seed_within_args(config: dict[str, Any]) -> list[str]:
     args: list[str] = []
     add(args, "--pt-file", path_value(value(config, "data", "pt_file"), "data.pt_file"))
-    add(args, "--task", "emotion")
+    add(args, "--task", "emotion4" if config["experiment"] == "seed_iv_within" else "emotion")
     add(args, "--output-root", path_value(value(config, "output", "root"), "output.root"))
     for key, flag, default in (
         ("outer_folds", "--outer-folds", 5), ("run_outer_folds", "--run-outer-folds", None),
@@ -168,7 +168,7 @@ def main() -> int:
     if experiment == "deap_within":
         runner_args = build_deap_args(config)
         runner_module = "deap_within"
-    elif experiment == "seed_within":
+    elif experiment in ("seed_within", "seed_iv_within"):
         runner_args = build_seed_within_args(config)
         runner_module = "seed_within"
     elif experiment == "seed_loso":

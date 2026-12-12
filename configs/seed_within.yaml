@@ -1,6 +1,6 @@
 experiment: seed_within
 data:
-  pt_file: /path/to/preprocessed_seed.pt
+  pt_file: inputs/seed.pt
 protocol:
   outer_folds: 5
   inner_folds: 5

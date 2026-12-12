@@ -1,6 +1,6 @@
 experiment: seed_loso
 data:
-  pt_file: /path/to/preprocessed_seed.pt
+  pt_file: inputs/seed.pt
 protocol:
   folds: null
   sessions: [1, 2, 3]

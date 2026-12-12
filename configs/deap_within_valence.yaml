@@ -1,6 +1,6 @@
 experiment: deap_within
 data:
-  pt_file: /path/to/preprocessed_deap.pt
+  pt_file: inputs/deap.pt
   task: valence
 protocol:
   outer_folds: 5

@@ -1,0 +1,27 @@
+experiment: seed_iv_within
+data:
+  pt_file: inputs/seed_iv.pt
+protocol:
+  outer_folds: 5
+  inner_folds: 5
+  split_seed: 3407
+  subjects: null
+  sessions: null
+training:
+  seed: 3407
+  epochs: 200
+  patience: 20
+  batch_size: 512
+  lr: 0.0003
+  weight_decay: 0.01
+model:
+  num_classes: 4
+  ms_depth: 6
+  freq_ch: 5
+  dropout: 0.5
+  time_pooling: mean
+runtime:
+  device: auto
+  num_workers: 8
+output:
+  root: outputs/seed_iv_within

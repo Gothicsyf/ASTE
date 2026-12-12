@@ -48,8 +48,13 @@ from models.aste_seed import EEGEmotionNet
 
 logger = logging.getLogger("seed_within_nested")
 
-EXPERIMENT = "seed_within_nested_cv"
-DATASET = "SEED"
+def dataset_name(task):
+    return "SEED-IV" if task == "emotion4" else "SEED"
+
+
+def experiment_name(task):
+    return "seed_iv_within_nested_cv" if task == "emotion4" else "seed_within_nested_cv"
+
 TARGET_ACCESS = "within_subject"
 NUM_CLASSES = 3
 CH = 5
@@ -66,7 +71,7 @@ LEGACY_MODEL = {
 
 SPLIT_MANIFEST_COLUMNS = [
     "dataset", "task", "seed", "subject", "session", "outer_fold", "inner_fold",
-    "split", "trial_count", "sample_count", "normalization_source", "selection_source",
+    "split", "trial_ids", "trial_count", "sample_count", "normalization_source", "selection_source",
     "overlap_train_val", "overlap_train_test", "overlap_val_test",
 ]
 
@@ -116,7 +121,8 @@ def resolve_device(device_arg: str) -> torch.device:
 class SeedWithinRepository:
     """In-memory repository over the preprocessed SEED PT (subject x session blocks)."""
 
-    def __init__(self, pt_path: Path):
+    def __init__(self, pt_path: Path, num_classes: int = 3):
+        self.num_classes = num_classes
         data = torch_load(pt_path, map_location="cpu")
         self.seq = data["time_windows"].float()
         self.img = data["freq_imgs"].float()
@@ -138,9 +144,9 @@ class SeedWithinRepository:
         self.labels = labels
 
         uniq_labels = sorted(set(labels.tolist()))
-        if uniq_labels != [0, 1, 2]:
+        if uniq_labels != list(range(num_classes)):
             raise RuntimeError(
-                f"Stop condition: SEED labels must be {{0,1,2}}, found {uniq_labels}; "
+                f"Stop condition: Expected class IDs 0 through {num_classes - 1}, found {uniq_labels}; "
                 "label encoding does not match project README."
             )
         for trial_key in np.unique(self.trial_keys):
@@ -302,6 +308,7 @@ def build_fold_splits(
         "inner_train": inner_train,
         "inner_val": inner_val,
         "outer_test": outer_test,
+        "trial_ids": {"train": sorted(t_train), "val": sorted(t_val), "test": sorted(t_test)},
         "n_train_trials": int(len(t_train)),
         "n_val_trials": int(len(t_val)),
         "n_test_trials": int(len(t_test)),
@@ -340,7 +347,7 @@ def train_epoch(model, loader, optimizer, scaler, criterion, device, use_amp) ->
         y_true.extend(targets.detach().cpu().tolist())
         loss_sum += float(loss.item())
         steps += 1
-    metrics = compute_class_metrics(y_true, y_pred, num_classes=NUM_CLASSES)
+    metrics = compute_class_metrics(y_true, y_pred, num_classes=loader.dataset.repository.num_classes)
     metrics["loss"] = loss_sum / max(steps, 1)
     return metrics
 
@@ -369,7 +376,7 @@ def evaluate_dataset(model, loader, device, criterion, use_amp):
             y_prob.extend(conf.detach().cpu().tolist())
             loss_sum += float(loss.item())
             steps += 1
-    metrics = compute_class_metrics(y_true, y_pred, num_classes=NUM_CLASSES)
+    metrics = compute_class_metrics(y_true, y_pred, num_classes=loader.dataset.repository.num_classes)
     metrics["loss"] = loss_sum / max(steps, 1)
     return metrics, np.asarray(y_true, dtype=np.int64), np.asarray(y_pred, dtype=np.int64), np.asarray(y_prob, dtype=np.float64)
 
@@ -515,8 +522,8 @@ def sha256_file(path: Path) -> str:
 
 def write_config_snapshot(run_root: Path, args: Any, protocol: Dict[str, Any]) -> Path:
     payload = {
-        "experiment": EXPERIMENT,
-        "dataset": DATASET,
+        "experiment": experiment_name(args.task),
+        "dataset": dataset_name(args.task),
         "task": args.task,
         "target_access": TARGET_ACCESS,
         "split_seed": int(args.split_seed),
@@ -587,8 +594,8 @@ def prediction_rows_from_fold(repository: SeedWithinRepository, split: Dict[str,
     rows = []
     for g, yt, yp, pr in zip(split["outer_test"].tolist(), y_true.tolist(), y_pred.tolist(), y_prob.tolist()):
         rows.append({
-            "experiment": EXPERIMENT,
-            "dataset": DATASET,
+            "experiment": experiment_name(task),
+            "dataset": dataset_name(task),
             "task": task,
             "target_access": TARGET_ACCESS,
             "seed": int(seed),
@@ -620,7 +627,7 @@ def write_split_manifest(run_root: Path, task: str, seed: int, fold_records: Seq
         for rec in fold_records:
             split = rec["split"]
             row_base = {
-                "dataset": DATASET,
+                "dataset": dataset_name(task),
                 "task": task,
                 "seed": int(seed),
                 "subject": split["subject"],
@@ -637,6 +644,7 @@ def write_split_manifest(run_root: Path, task: str, seed: int, fold_records: Seq
                 ("test", split["n_test_trials"], rec["test_samples"]),
             ):
                 row = dict(row_base)
+                row["trial_ids"] = json.dumps(split["trial_ids"][split_name])
                 row["split"] = split_name
                 row["trial_count"] = int(n_trials)
                 row["sample_count"] = int(n_samples)
@@ -708,7 +716,7 @@ def verify_run(run_root: Path, task: str, seed: int, expected_test_samples: int)
                     if prow["subject"] == row["subject"]:
                         y_true_arr.append(int(prow["y_true"]))
             if y_true_arr:
-                counts = np.bincount(np.asarray(y_true_arr), minlength=NUM_CLASSES)
+                counts = np.bincount(np.asarray(y_true_arr), minlength=4 if task == "emotion4" else 3)
                 majority = float(counts.max() / counts.sum())
                 if abs(majority - float(row["majority_accuracy"])) > 1e-6:
                     violations.append(f"majority_accuracy mismatch for subject {row['subject']}")
@@ -723,7 +731,7 @@ def verify_run(run_root: Path, task: str, seed: int, expected_test_samples: int)
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pt-file", type=Path, required=True)
-    parser.add_argument("--task", default="emotion", choices=["emotion"])
+    parser.add_argument("--task", default="emotion", choices=["emotion", "emotion4"])
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument("--outer-folds", type=int, default=5)
     parser.add_argument("--run-outer-folds", type=int, default=None,
@@ -742,7 +750,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     parser.add_argument("--model-overrides", default=None, help="JSON dict of EEGEmotionNet kwargs")
     args = parser.parse_args(argv)
-    args.model_overrides = json.loads(args.model_overrides) if args.model_overrides else None
+    args.model_overrides = json.loads(args.model_overrides) if args.model_overrides else {}
+    expected_classes = 4 if args.task == "emotion4" else 3
+    if args.model_overrides.setdefault("num_classes", expected_classes) != expected_classes:
+        raise ValueError("Model class count must match the selected dataset")
     args.run_outer_folds = int(args.run_outer_folds) if args.run_outer_folds else int(args.outer_folds)
     if not (1 <= args.run_outer_folds <= args.outer_folds):
         raise ValueError(f"--run-outer-folds {args.run_outer_folds} must be within [1, outer_folds={args.outer_folds}]")
@@ -788,7 +799,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         raise FileNotFoundError(f"Missing dataset file: {args.pt_file}")
     logger.info(f"loading repository from {args.pt_file}")
     t0 = time.time()
-    repository = SeedWithinRepository(args.pt_file)
+    repository = SeedWithinRepository(args.pt_file, 4 if args.task == "emotion4" else 3)
     logger.info(f"repository loaded in {time.time() - t0:.1f}s; blocks={len(repository.indices_by_block)}")
 
     subject_filter = [str(s) for s in args.subjects] if args.subjects else None
@@ -834,7 +845,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         y_true_arr = np.asarray([r["y_true"] for r in subject_preds], dtype=np.int64)
         y_pred_arr = np.asarray([r["y_pred"] for r in subject_preds], dtype=np.int64)
-        block_metrics = compute_class_metrics(y_true_arr, y_pred_arr, num_classes=NUM_CLASSES)
+        block_metrics = compute_class_metrics(y_true_arr, y_pred_arr, num_classes=repository.num_classes)
+        block_metrics["accuracy"] = float(np.mean([r["test_metrics"]["accuracy"] for r in fold_records[-args.run_outer_folds:]]))
         block_metrics["subject"] = subject
         block_metrics["session"] = str(repository.parse_block(block_key)[1])
         participant_session_metrics.append(block_metrics)
@@ -843,7 +855,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for subject in sorted({str(row["subject"]) for row in pred_rows}):
         rows = [row for row in pred_rows if str(row["subject"]) == subject]
         subject_metrics = compute_class_metrics(
-            [int(row["y_true"]) for row in rows], [int(row["y_pred"]) for row in rows], num_classes=NUM_CLASSES
+            [int(row["y_true"]) for row in rows], [int(row["y_pred"]) for row in rows], num_classes=repository.num_classes
         )
         subject_metrics["subject"] = subject
         subject_metric_dicts.append(subject_metrics)
@@ -864,20 +876,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     write_predictions(output_root, pred_rows)
     write_per_subject_metrics(
         output_root / "results" / "per_subject_metrics.csv",
-        EXPERIMENT, DATASET, args.task, TARGET_ACCESS, args.train_seed, subject_metric_dicts,
+        experiment_name(args.task), dataset_name(args.task), args.task, TARGET_ACCESS, args.train_seed, subject_metric_dicts,
     )
     all_yt = np.asarray([r["y_true"] for r in pred_rows], dtype=np.int64)
     all_yp = np.asarray([r["y_pred"] for r in pred_rows], dtype=np.int64)
-    pooled = compute_class_metrics(all_yt, all_yp, num_classes=NUM_CLASSES)
+    pooled = compute_class_metrics(all_yt, all_yp, num_classes=repository.num_classes)
     write_summary_seed(
         output_root / "results" / "summary_seed.csv",
-        EXPERIMENT, DATASET, args.task, TARGET_ACCESS, args.train_seed, subject_metric_dicts, pooled,
+        experiment_name(args.task), dataset_name(args.task), args.task, TARGET_ACCESS, args.train_seed, subject_metric_dicts, pooled,
         reporting_metrics=session_metric_dicts, reporting_unit="session",
     )
 
     stats_payload = {
-        "experiment": EXPERIMENT,
-        "dataset": DATASET,
+        "experiment": experiment_name(args.task),
+        "dataset": dataset_name(args.task),
         "task": args.task,
         "target_access": TARGET_ACCESS,
         "seed": int(args.train_seed),

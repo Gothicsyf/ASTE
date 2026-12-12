@@ -1,0 +1,11 @@
+# Implementation provenance
+
+The public workflow starts from the official time-series distributions. SEED RDE-SI follows the supplied feature extractor, including its DPSS normalization, within-trial offset, smoothing and scalp interpolation. DEAP preprocessing, SEED transfer-map construction and the SEED-IV reader implement the descriptions in the manuscript. The 49–51 Hz DEAP stopband edges are an explicit reconstruction setting. The source manuscript gives the filter centre and order.
+
+The two main adaptation engines and their optimizer, pseudo-label and prototype settings are drawn from the supplied experiment code and configuration files. The SEED → DEAP initialization stages use the corresponding recorded stage configurations. Subject lists in those files are specific to the experiment and initialization chain. Per-epoch target-label diagnostic reporting in the original reverse runner has been removed. The public runner evaluates the target predictions after source-validation checkpoint selection.
+
+For DEAP → SEED the recorded experiment initialized from a baseline checkpoint. The public configuration supports scratch training and an explicit user-supplied checkpoint. An exact rerun of that historical initialization requires the matching baseline weights. The preprocessing and training checks on synthetic fixtures verify the computational workflow; they do not independently establish the numerical results on licensed data.
+
+## Data and code availability
+
+This repository provides preprocessing, RDE-SI construction, partitioning procedures, configurations, and training and evaluation code for DEAP and SEED within-subject evaluation, SEED-IV within-subject evaluation, three-session SEED LOSO, and bidirectional DEAP–SEED source-only, main transductive UDA and BSAT evaluation. The public datasets are available from their respective providers, subject to their access conditions. Exact reproduction of historical results also depends on the input files and initialization described above. The private art-anxiety evaluation requires separately controlled recordings and study-specific materials. Reproducing the full set of reported ablation studies requires additional experiment configurations.

@@ -62,7 +62,7 @@ LEGACY_MODEL = {
 
 SPLIT_MANIFEST_COLUMNS = [
     "dataset", "task", "seed", "subject", "session", "outer_fold", "inner_fold",
-    "split", "trial_count", "sample_count", "normalization_source", "selection_source",
+    "split", "trial_ids", "trial_count", "sample_count", "normalization_source", "selection_source",
     "overlap_train_val", "overlap_train_test", "overlap_val_test",
 ]
 
@@ -241,6 +241,7 @@ def build_fold_splits(
         "inner_train": inner_train,
         "inner_val": inner_val,
         "outer_test": outer_test,
+        "trial_ids": {"train": sorted(t_train), "val": sorted(t_val), "test": sorted(t_test)},
         "n_train_trials": int(len(t_train)),
         "n_val_trials": int(len(t_val)),
         "n_test_trials": int(len(t_test)),
@@ -594,6 +595,7 @@ def write_split_manifest(run_root: Path, task: str, seed: int, fold_records: Seq
                 ("test", split["n_test_trials"], rec["test_samples"]),
             ):
                 row = dict(row_base)
+                row["trial_ids"] = json.dumps(split["trial_ids"][split_name])
                 row["split"] = split_name
                 row["trial_count"] = int(n_trials)
                 row["sample_count"] = int(n_samples)
@@ -768,7 +770,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             raise RuntimeError(f"subject {subject} not found in repository")
         subject_base = repository.indices_by_subject[subject]
         subject_preds: List[Dict[str, Any]] = []
-        folds_for_subject = []
+        fold_accuracies = []
         for outer_fold in range(args.run_outer_folds):
             split = build_fold_splits(repository, subject, args.outer_folds, args.inner_folds, args.split_seed, outer_fold)
             train_out = train_and_validate(repository, split, args, device, output_root)
@@ -787,6 +789,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "best_epoch": int(train_out["best_epoch"]),
                 "test_metrics": {k: round(float(v), 6) for k, v in metrics.items() if isinstance(v, (int, float))},
             }
+            fold_accuracies.append(metrics["accuracy"])
             fold_records.append(record)
             history_rows.extend(train_out["history_rows"])
             pred_rows.extend(rows)
@@ -799,6 +802,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         y_true_arr = np.asarray([r["y_true"] for r in subject_preds], dtype=np.int64)
         y_pred_arr = np.asarray([r["y_pred"] for r in subject_preds], dtype=np.int64)
         subj_metrics = compute_class_metrics(y_true_arr, y_pred_arr)
+        subj_metrics["accuracy"] = float(np.mean(fold_accuracies))
         subj_metrics["subject"] = subject
         subject_metric_dicts.append(subj_metrics)
 

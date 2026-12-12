@@ -1,9 +1,9 @@
 experiment: transfer_bsat
 data:
   direction: D2S
-  deap_pt: /path/to/preprocessed_deap.pt
-  seed_pt: /path/to/preprocessed_seed.pt
-  ratings_csv: /path/to/deap_ratings.csv
+  deap_pt: inputs/deap.pt
+  seed_pt: inputs/seed_transfer.pt
+  ratings_csv: inputs/deap.ratings.csv
 protocol:
   source_train_subjects: ["01", "02", "03", "04", "05", "06", "08", "09", "10", "11", "12", "13", "14", "16", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "32"]
   source_val_subjects: ["07", "15", "17", "18", "19", "31"]
