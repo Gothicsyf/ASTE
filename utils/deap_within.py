@@ -1,15 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Strict nested group-CV entry for DEAP within-subject AE (审稿意见 1).
+"""Trial-level nested group cross-validation runner for DEAP within-subject evaluation.
 
-Protocol (docs/补充实验执行指令_归档快照.md 1.2):
-1. outer StratifiedGroupKFold on freq_trial_keys, split_seed=3407 (per subject);
-2. inner split by trial inside outer_train (fold 0 = validation);
-3. normalization stats ONLY from inner_train;
-4. early stopping / best checkpoint ONLY from inner_val;
-5. outer_test evaluated exactly once, after the checkpoint is fixed.
-
-Every run writes the unified artifact set per docs/02_统一产物规范.md, then runs
-an on-site verification; any violation exits non-zero.
+Protocol:
+1. Outer StratifiedGroupKFold grouped by trial key (split_seed=3407, per participant);
+2. Inner StratifiedGroupKFold inside outer_train (fold 0 = validation);
+3. Standardization statistics fitted exclusively on inner_train;
+4. Early stopping and checkpoint selection based solely on inner_val accuracy;
+5. Outer_test evaluated once using the frozen validation-selected checkpoint.
 """
 from __future__ import annotations
 
@@ -49,7 +46,7 @@ EXPERIMENT = "deap_within_nested_cv"
 DATASET = "DEAP"
 TARGET_ACCESS = "within_subject"
 
-LEGACY_MODEL = {
+DEFAULT_MODEL = {
     "num_classes": 2,
     "ms_depth": 6,
     "freq_ch": 5,
@@ -115,7 +112,7 @@ class DeapWithinRepository:
         t_keys = list(data.get("time_trial_keys", []))
         if f_keys != t_keys:
             raise RuntimeError(
-                "Stop condition: freq_trial_keys and time_trial_keys are not aligned; "
+                "freq_trial_keys and time_trial_keys are not aligned; "
                 "cannot guarantee trial-level grouping consistency."
             )
         self.subjects = np.asarray(list(data["freq_subjects"]))
@@ -123,7 +120,7 @@ class DeapWithinRepository:
         self.trials = np.asarray(list(data["freq_trials"]))
         self.trial_keys = np.asarray(f_keys)
         if len({self.subjects[i] for i in range(self.subjects.size)}) == 0:
-            raise RuntimeError("Stop condition: no subjects with trial keys.")
+            raise RuntimeError("No subjects with trial keys found.")
         if task == "valence":
             self.labels = (raw_labels >= 2).long()
         elif task == "arousal":
@@ -134,7 +131,7 @@ class DeapWithinRepository:
         for subj in sorted(set(self.subjects.tolist())):
             self.indices_by_subject[str(subj)] = np.flatnonzero(self.subjects == subj).astype(np.int64)
         if not self.indices_by_subject:
-            raise RuntimeError("Stop condition: preprocessed file has no usable subject grouping keys.")
+            raise RuntimeError("Preprocessed file has no usable subject grouping keys.")
 
     def n_subjects(self) -> int:
         return int(len(self.indices_by_subject))
@@ -229,11 +226,11 @@ def build_fold_splits(
     overlap_vt = len(t_val & t_test)
     if overlap_tv or overlap_tt or overlap_vt:
         raise RuntimeError(
-            f"Stop condition: trial overlap for subject {subject} fold {outer_fold}: "
+            f"Trial overlap detected for subject {subject} fold {outer_fold}: "
             f"train-val={overlap_tv} train-test={overlap_tt} val-test={overlap_vt}"
         )
     if set(it_pos.tolist()) & set(iv_pos.tolist()) or int(it_pos.size) + int(iv_pos.size) != int(ot_pos.size):
-        raise RuntimeError("Stop condition: inner split does not cover outer_train.")
+        raise RuntimeError("Inner split does not cover outer_train.")
 
     return {
         "subject": subject,
@@ -252,7 +249,7 @@ def build_fold_splits(
 
 
 def build_model(model_overrides: Optional[Dict[str, Any]]) -> EEGEmotionNet:
-    params = dict(LEGACY_MODEL)
+    params = dict(DEFAULT_MODEL)
     if model_overrides:
         params.update(model_overrides)
     return EEGEmotionNet(**params)
@@ -409,7 +406,7 @@ def train_and_validate(
             break
 
     if best_state is None:
-        # legacy guard rejected a perfect val epoch as best; fall back to last state
+        # Fall back to the final epoch if no validation improvement was recorded
         logger.warning(
             f"  no best state recorded; falling back to last epoch "
             f"for subject={split['subject']} fold={split['outer_fold']}"
@@ -485,7 +482,7 @@ def write_config_snapshot(run_root: Path, args: Any, protocol: Dict[str, Any]) -
         "normalization_source": "inner_train",
         "selection_source": "inner_val",
         "test_evaluations_per_fold": 1,
-        "model": {**LEGACY_MODEL, **(args.model_overrides or {})},
+        "model": {**DEFAULT_MODEL, **(args.model_overrides or {})},
         "optimizer": "AdamW",
         "lr": float(args.lr),
         "weight_decay": float(args.weight_decay),
@@ -526,9 +523,6 @@ def write_environment(run_root: Path, args: Any, archive_root: Path) -> Path:
         lines.append(out.stdout)
     except Exception:
         lines.append("<pip freeze unavailable>")
-    csv_path = archive_root / "docs" / "01_源文件路径与归档映射.csv"
-    if csv_path.exists():
-        lines.append(f"archive_provenance_sha256: {sha256_file(csv_path)} . (source manifest {csv_path})")
     pt_path = Path(args.pt_file).resolve()
     lines.append(f"data_file: {pt_path}")
     lines.append(f"data_file_size_bytes: {pt_path.stat().st_size}")
@@ -616,7 +610,7 @@ def write_train_history(run_root: Path, rows: Sequence[Dict[str, Any]]) -> Path:
 
 
 def verify_run(run_root: Path, task: str, seed: int, expected_test_samples: int, num_classes: int = 2) -> List[str]:
-    """Per docs/02_统一产物规范 自动验收; returns list of violations."""
+    """Verify expected output files and split integrity; returns a list of issues."""
     violations: List[str] = []
     required = [
         run_root / "config_snapshot.json",
@@ -717,7 +711,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     output_root = Path(args.output_root).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
     if any(output_root.iterdir()):
-        raise RuntimeError(f"Refusing to overwrite existing run: {output_root} is not empty")
+        raise RuntimeError(f"Output directory is not empty: {output_root}")
     for sub in ("checkpoints", "predictions", "results", "logs"):
         (output_root / sub).mkdir(parents=True, exist_ok=True)
 
@@ -806,7 +800,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         subj_metrics["subject"] = subject
         subject_metric_dicts.append(subj_metrics)
 
-    # copy last checkpoint as the single best.pt contract artifact (previous folder model)
+    # Save the final fold checkpoint at checkpoints/best.pt
     last_ckpt = fold_records[-1]["ckpt_path"]
     shutil.copy(last_ckpt, output_root / "checkpoints" / "best.pt")
 
@@ -855,7 +849,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"n_test_samples={int(all_yt.size)} accuracy={pooled['accuracy']:.4f} "
         f"balanced_accuracy={pooled['balanced_accuracy']:.4f} macro_f1={pooled['macro_f1']:.4f}"
     )
-    logger.info("VERIFICATION PASS: all contract artifacts verified.")
+    logger.info("Run completed and output artifacts verified.")
     return 0
 
 

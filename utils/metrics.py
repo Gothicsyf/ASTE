@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Revision metrics for the strict DEAP within-subject nested-CV protocol.
-
-Per docs/02_统一产物规范:
-- balanced_accuracy == mean of per-class recall;
-- majority_accuracy is computed on-site from the test labels, never from a paper constant.
-"""
+"""Classification metrics and CSV reporting helpers for within-subject evaluation."""
 from __future__ import annotations
 
 import csv

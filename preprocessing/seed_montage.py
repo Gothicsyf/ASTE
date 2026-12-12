@@ -1,4 +1,4 @@
-"""Electrode angles (degrees) and radii in the supplied SEED montage."""
+"""Polar electrode coordinates (azimuth angle in degrees, radius) for the 62-channel SEED montage."""
 from typing import Dict, Tuple
 DATASET_POLAR_62: Dict[str, Tuple[float, float]] = {
     "FP1":(-18,0.51111),"FPZ":(0,0.51111),"FP2":(18,0.51111),

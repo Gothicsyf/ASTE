@@ -77,6 +77,9 @@ def build_cross_dataset_bundle(config: dict[str, Any]):
         target_time_len=int(config.get("target_time_len", 128)),
         target_norm_mode=str(config.get("target_norm_mode", "source_stats")),
         target_freq_alignment_mode=str(config.get("target_freq_alignment_mode", "none")),
+        source_warmup_enabled=bool(config.get("source_warmup_enabled", False)),
+        source_warmup_epochs=int(config.get("source_warmup_epochs", 0)),
+        source_warmup_raw_labels=config.get("source_warmup_raw_labels"),
     )
 
 

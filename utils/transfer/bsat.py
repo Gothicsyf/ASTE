@@ -1,9 +1,9 @@
-"""Revised formal ASTE BSAT-only cross-dataset experiment.
+"""Source-only cross-dataset training and frozen-model BSAT evaluation for ASTE.
 
 Trains a source-only checkpoint, selects it exclusively by source-validation
-accuracy (tie: lower validation loss), then evaluates the same frozen model at
-fixed frequency BSAT coefficients.  Target labels are read only while producing
-the final metrics and prediction artifacts.
+accuracy (tie-breaking by lower validation loss), and evaluates the frozen
+model across fixed frequency BSAT interpolation coefficients. Target labels are
+used only when computing final evaluation metrics and predictions.
 """
 from __future__ import annotations
 
@@ -208,8 +208,8 @@ def main(argv=None) -> int:
     best = Path(args.init_checkpoint) if str(args.init_checkpoint).strip().lower() not in {"", "none", "null", "random_init", "scratch", "from_scratch"} else out / "checkpoints" / "best.pt"
     if best == out / "checkpoints" / "best.pt" and best.exists():
         raise FileExistsError(
-            f"Refusing to reuse an existing source checkpoint: {best}. "
-            "Choose a fresh output directory or pass it explicitly with --init-checkpoint."
+            f"Existing source checkpoint found at {best}. "
+            "Use a fresh output directory or pass it explicitly with --init-checkpoint."
         )
     if best == out / "checkpoints" / "best.pt":
         train_source_only(model, SourceView(bundle.train_dataset), SourceView(bundle.val_dataset), device, torch.nn.CrossEntropyLoss(), torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay), out, args.epochs, args.batch_size, args.num_workers, None, log)

@@ -1,6 +1,6 @@
 {
   "experiment_name": "model_full_bs512_e50",
-  "protocol_label": "全量正式实验 (BS=512, Epoch=50)",
+  "protocol_label": "DEAP->SEED transductive UDA (BS=512, Epoch=50)",
   "deap_pt": "inputs/deap.pt",
   "seed_pt": "inputs/seed_transfer.pt",
   "init_checkpoint": "scratch",

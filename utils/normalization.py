@@ -1,15 +1,9 @@
 # -*- coding: utf-8 -*-
-"""SEED normalization fixed to train-only scope.
+"""Per-channel min-max normalization fitted exclusively on training indices.
 
-Reference implementation (reference/seed_model/main-indep.py) computed subject-wise
-min/max over ALL samples of a subject (including val/test sessions) and applied
-those stats on the fly. This module is the protocol-safe replacement: min/max
-stats are computed ONLY from the index set handed in (inner-train of a fold),
-and the same formula (min / (max - min + 1e-6), per channel) is applied.
-
-Formula match: reference computes f_min via img.amin(dim=(0,2,3), keepdim=True)
-and t_min via seq.amin(dim=(0,2), keepdim=True), then stores
-f_range = (f_max - f_min) + 1e-6, t_range = (t_max - t_min) + 1e-6.
+Computes per-channel bounds (min and range = max - min + 1e-6) over the
+provided training index set and applies them unchanged to validation and test
+samples.
 """
 from __future__ import annotations
 

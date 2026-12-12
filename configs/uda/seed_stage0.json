@@ -1,6 +1,6 @@
 {
   "experiment_name": "s2d_nosegate_source_only",
-  "protocol_label": "SEED-source no-SEGate source-only initialization",
+  "protocol_label": "SEED->DEAP stage-0 source-only initialization",
   "direction": "reverse",
   "seed_pt": "inputs/seed_transfer.pt",
   "deap_pt": "inputs/deap.pt",

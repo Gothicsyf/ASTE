@@ -1,17 +1,13 @@
 # -*- coding: utf-8 -*-
-"""SEED subject-within nested group CV revision entry.
+"""Trial-level nested group cross-validation runner for SEED and SEED-IV within-subject evaluation.
 
-Protocol contract (project 01, reviewer comment 1):
-1. group unit = freq_trial_keys / time_trial_keys (subject__session__trial);
-2. per (subject, session): outer StratifiedGroupKFold(5), fixed split_seed=3407;
-3. inner StratifiedGroupKFold(5) inside outer-train, validation = inner fold 0;
-4. min/max normalization stats ONLY from inner-train;
-5. early stopping / best checkpoint ONLY from inner-val;
-6. outer-test evaluated exactly once after checkpoint is fixed;
-7. every run uses train seed 3407/3408/3409.
-
-Reference (reference/seed_model/main-indep.py) leaked: per-subject min/max stats were
-computed over ALL samples (incl. later val/test), and val was the held-out subject.
+Protocol:
+1. Group unit = trial key (subject__session__trial);
+2. Per (subject, session): outer StratifiedGroupKFold(5) with split_seed=3407;
+3. Inner StratifiedGroupKFold(5) inside outer_train (validation = inner fold 0);
+4. Per-channel min-max normalization fitted exclusively on inner_train;
+5. Early stopping and checkpoint selection based solely on inner_val accuracy;
+6. Outer_test evaluated once using the frozen validation-selected checkpoint.
 """
 from __future__ import annotations
 
@@ -61,7 +57,7 @@ CH = 5
 TIME_CH = 62
 TIME_LEN = 200
 
-LEGACY_MODEL = {
+DEFAULT_MODEL = {
     "num_classes": NUM_CLASSES,
     "ms_depth": 6,
     "freq_ch": CH,
@@ -132,7 +128,7 @@ class SeedWithinRepository:
         t_keys = list(data.get("time_trial_keys", []))
         if len(f_keys) != len(t_keys) or any(str(a) != str(b) for a, b in zip(f_keys, t_keys)):
             raise RuntimeError(
-                "Stop condition: freq_trial_keys and time_trial_keys are not aligned; "
+                "freq_trial_keys and time_trial_keys are not aligned; "
                 "cannot guarantee trial-level grouping consistency."
             )
         self.subjects = np.asarray([str(x) for x in data["freq_subjects"]], dtype=object)
@@ -140,14 +136,13 @@ class SeedWithinRepository:
         self.trials = np.asarray([str(x) for x in data["freq_trials"]], dtype=object)
         self.trial_keys = np.asarray([str(x) for x in f_keys], dtype=object)
         if self.trial_keys.size != self.subjects.size:
-            raise RuntimeError("Stop condition: trial_keys length != sample count.")
+            raise RuntimeError("trial_keys length does not match sample count.")
         self.labels = labels
 
         uniq_labels = sorted(set(labels.tolist()))
         if uniq_labels != list(range(num_classes)):
             raise RuntimeError(
-                f"Stop condition: Expected class IDs 0 through {num_classes - 1}, found {uniq_labels}; "
-                "label encoding does not match project README."
+                f"Expected class IDs 0 through {num_classes - 1}, found {uniq_labels}."
             )
         for trial_key in np.unique(self.trial_keys):
             trial_indices = np.flatnonzero(self.trial_keys == trial_key)
@@ -165,11 +160,10 @@ class SeedWithinRepository:
             block_key = self.block_key(subj, sess)
             self.indices_by_block[block_key] = np.flatnonzero(mask).astype(np.int64)
         if not self.indices_by_block:
-            raise RuntimeError("Stop condition: preprocessed file has no usable subject/session keys.")
-        # data-field consistency check per project README
+            raise RuntimeError("Preprocessed file has no usable subject/session keys.")
         for key, idx in self.indices_by_block.items():
             if np.unique(self.trial_keys[idx]).size == 0:
-                raise RuntimeError(f"Stop condition: block {key} has no trial keys.")
+                raise RuntimeError(f"Block {key} has no trial keys.")
         logger.info(
             f"repository loaded: n={int(self.labels.size(0))} subjects={len(self.block_subjects())} "
             f"blocks={len(self.indices_by_block)}"
@@ -292,13 +286,13 @@ def build_fold_splits(
     overlap_vt = len(t_val & t_test)
     if overlap_tv or overlap_tt or overlap_vt:
         raise RuntimeError(
-            f"Stop condition: trial overlap for {block_key} fold {outer_fold}: "
+            f"Trial overlap detected for {block_key} fold {outer_fold}: "
             f"train-val={overlap_tv} train-test={overlap_tt} val-test={overlap_vt}"
         )
     if set(it_pos.tolist()) & set(iv_pos.tolist()) or int(it_pos.size) + int(iv_pos.size) != int(ot_pos.size):
-        raise RuntimeError("Stop condition: inner split does not cover outer_train.")
+        raise RuntimeError("Inner split does not cover outer_train.")
     if t_train | t_val | t_test != set(block_keys.tolist()):
-        raise RuntimeError("Stop condition: outer folds must cover the whole block.")
+        raise RuntimeError("Outer folds must cover the whole block.")
 
     return {
         "subject": subj,
@@ -319,7 +313,7 @@ def build_fold_splits(
 
 
 def build_model(model_overrides: Optional[Dict[str, Any]]) -> EEGEmotionNet:
-    params = dict(LEGACY_MODEL)
+    params = dict(DEFAULT_MODEL)
     if model_overrides:
         params.update(model_overrides)
     return EEGEmotionNet(**params)
@@ -535,7 +529,7 @@ def write_config_snapshot(run_root: Path, args: Any, protocol: Dict[str, Any]) -
         "normalization_source": "inner_train",
         "selection_source": "inner_val",
         "test_evaluations_per_fold": 1,
-        "model": {**LEGACY_MODEL, **(args.model_overrides or {})},
+        "model": {**DEFAULT_MODEL, **(args.model_overrides or {})},
         "optimizer": "AdamW",
         "lr": float(args.lr),
         "weight_decay": float(args.weight_decay),
@@ -576,9 +570,6 @@ def write_environment(run_root: Path, args: Any, archive_root: Path) -> Path:
         lines.append(out.stdout)
     except Exception:
         lines.append("<pip freeze unavailable>")
-    csv_path = archive_root / "docs" / "01_源文件路径与归档映射.csv"
-    if csv_path.exists():
-        lines.append(f"archive_provenance_sha256: {sha256_file(csv_path)} . (source manifest {csv_path})")
     pt_path = Path(args.pt_file).resolve()
     lines.append(f"data_file: {pt_path}")
     lines.append(f"data_file_size_bytes: {pt_path.stat().st_size}")
@@ -665,7 +656,7 @@ def write_train_history(run_root: Path, rows: Sequence[Dict[str, Any]]) -> Path:
 
 
 def verify_run(run_root: Path, task: str, seed: int, expected_test_samples: int) -> List[str]:
-    """Per docs/02_统一产物规范 自动验收; returns list of violations."""
+    """Verify expected output files and split integrity; returns a list of issues."""
     violations: List[str] = []
     required = [
         run_root / "config_snapshot.json",
@@ -761,7 +752,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     output_root = Path(args.output_root).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
     if any(output_root.iterdir()):
-        raise RuntimeError(f"Refusing to overwrite existing run: {output_root} is not empty")
+        raise RuntimeError(f"Output directory is not empty: {output_root}")
     for sub in ("checkpoints", "predictions", "results", "logs"):
         (output_root / sub).mkdir(parents=True, exist_ok=True)
 
@@ -918,7 +909,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"n_test_samples={int(all_yt.size)} accuracy={pooled['accuracy']:.4f} "
         f"balanced_accuracy={pooled['balanced_accuracy']:.4f} macro_f1={pooled['macro_f1']:.4f}"
     )
-    logger.info("VERIFICATION PASS: all contract artifacts verified.")
+    logger.info("Run completed and output artifacts verified.")
     return 0
 
 

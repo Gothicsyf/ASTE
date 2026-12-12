@@ -65,8 +65,7 @@ def encode_trial(eeg, fs, spectral_indices, bands, triangulation):
 def seed_trials(root):
     labels = loadmat(root / "label.mat")["label"].ravel()
     files = sorted(p for p in root.glob("*.mat") if re.fullmatch(r"\d+_\d{8}", p.stem))
-    # Preserve the numeric subject IDs assigned by the supplied MAT loader
-    # on its lexicographically sorted file list.
+    # Assign deterministic numeric subject IDs (1..15) in sorted file order.
     subject_ids = {name: i for i, name in enumerate(dict.fromkeys(p.stem.split("_")[0] for p in files), 1)}
     visits = defaultdict(int)
     for path in sorted(files, key=lambda p: tuple(reversed(p.stem.split("_")))):
@@ -104,7 +103,8 @@ def seed_iv_trials(root, labels_path):
     if labels.shape != (3, 24) or not np.isin(labels, range(4)).all():
         raise ValueError("Expected three session rows of 24 official SEED-IV class IDs (0–3)")
     for session in (1, 2, 3):
-        for path in sorted((root / str(session)).glob("*.mat")):
+        files = sorted(p for p in (root / str(session)).glob("*.mat") if re.fullmatch(r"\d+_\d{8}", p.stem))
+        for path in files:
             subject, date = path.stem.split("_")
             mat = loadmat(path)
             trials = {int(m[1]): v for k, v in mat.items() if (m := re.fullmatch(r".*eeg(\d+)", k, re.I))}

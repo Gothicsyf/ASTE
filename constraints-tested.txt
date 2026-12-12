@@ -1,4 +1,4 @@
-# Direct dependencies used for the CPU workflow checks (Python 3.11).
+# Tested dependency versions (Python 3.11).
 numpy==1.26.4
 scipy==1.17.1
 mne==1.12.1

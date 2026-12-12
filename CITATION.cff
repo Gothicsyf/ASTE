@@ -1,10 +1,12 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite the associated paper."
-title: "ASTE: Adaptive Spectral Topology Encoding for EEG Emotion Recognition"
+title: "ASTE: Adaptive Spectral-Temporal Encoding with Dynamic Frequency Modulation for EEG Emotion Recognition"
 type: software
-version: 1.0.0
-date-released: 2026-09-03
+version: 1.1.0
+date-released: 2026-12-12
 license: MIT
+repository-code: "https://github.com/Gothicsyf/ASTE"
+doi: "10.5281/zenodo.22282693"
 authors:
   - family-names: Huang
     given-names: Jianwei
@@ -22,7 +24,7 @@ authors:
     given-names: Zhiyong
 preferred-citation:
   type: article
-  title: "Adaptive spectral topology encoding with temporal dynamics for EEG emotion recognition"
+  title: "Adaptive spectral-temporal encoding with dynamic frequency modulation for EEG emotion recognition"
   authors:
     - family-names: Huang
       given-names: Jianwei

@@ -1,6 +1,6 @@
 {
   "experiment_name": "aste_s2d_uda_seed3407_controlled",
-  "protocol_label": "SEED->DEAP controlled mirror of formal DEAP->SEED",
+  "protocol_label": "SEED->DEAP transductive UDA (BS=512, Epoch=50)",
   "direction": "reverse",
   "seed_pt": "inputs/seed_transfer.pt",
   "deap_pt": "inputs/deap.pt",
@@ -78,7 +78,6 @@
   "model_ablate": "none",
   "dropout": 0.5,
   "ms_depth": 4,
-  "initialization_note": "Leakage-free literal direction mirror: initialized from the mirrored no-SEGate SEED-source UDA baseline, never from a checkpoint trained with DEAP labels",
   "use_prototypes": true,
   "output": "outputs/uda/seed_to_deap"
 }
